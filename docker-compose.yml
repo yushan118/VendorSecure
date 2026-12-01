@@ -1,34 +1,74 @@
-# Development services only. The credentials below are for local use and must never be used in production.
+
+# VendorSecure - Local Development Environment
+# Development credentials only. Never use in production.
+
 services:
+
+  # PostgreSQL Database
   db:
     image: postgres:16
+    container_name: vendorsecure-db
+    restart: unless-stopped
     environment:
       POSTGRES_DB: vendorsecure
       POSTGRES_USER: vendorsecure
       POSTGRES_PASSWORD: vendorsecure
-    ports: ["5432:5432"]
-    volumes: ["pgdata:/var/lib/postgresql/data"]
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vendorsecure -d vendorsecure"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
+  # Redis Cache
   redis:
     image: redis:7
-    ports: ["6379:6379"]
+    container_name: vendorsecure-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
+  # MinIO Object Storage
   minio:
-    image: minio/minio
+    image: cgr.dev/chainguard/minio:latest
+    container_name: vendorsecure-minio
+    restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
-    ports: ["9000:9000", "9001:9001"]
-    volumes: ["miniodata:/data"]
+    ports:
+      - "9000:9000"
+      - "9002:9001"
+    volumes:
+      - miniodata:/data
 
-  minio-init:            # creates the private "evidence" bucket (buckets are private by default)
-    image: minio/mc
-    depends_on: [minio]
-    entrypoint: >
-      /bin/sh -c "until mc alias set local http://minio:9000 minioadmin minioadmin; do sleep 1; done;
-      mc mb --ignore-existing local/evidence; exit 0;"
-
+  # Initialize MinIO Evidence Bucket
+  minio-init:
+    image: cgr.dev/chainguard/minio-client:latest-dev
+    container_name: vendorsecure-minio-init
+    depends_on:
+      - minio
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      MC_CONFIG_DIR: /tmp/mc-config
+    command: |
+      until mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"; do
+        sleep 2
+      done
+      mc mb --ignore-existing local/evidence
+      echo "Evidence bucket initialized successfully"
 volumes:
   pgdata:
   miniodata:
